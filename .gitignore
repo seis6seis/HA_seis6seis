@@ -1,0 +1,6 @@
+dashboard/
+backup/
+Doc_proeview/
+.claude/
+*.local.json
+secrets.yaml

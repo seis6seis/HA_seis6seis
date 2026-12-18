@@ -1,0 +1,18 @@
+{
+  "domain": "seis6seis",
+  "name": "Seis6seis",
+  "codeowners": [
+    "@seis6seis"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
+  "documentation": "https://github.com/seis6seis/HA_seis6seis",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "single_config_entry": true,
+  "version": "1.3.0",
+  "issue_tracker": "https://github.com/seis6seis/HA_seis6seis/issues"
+}
