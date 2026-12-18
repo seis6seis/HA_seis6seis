@@ -333,6 +333,188 @@ class S66Climate extends S66Card {
   }
 }
 
+/* ---------- aire acondicionado ---------- */
+const AC_MODES = [['off', 'mdi:power', '#9aa4b2'], ['fan_only', 'mdi:fan', '#9aa4b2'], ['dry', 'mdi:water-percent', '#4dd0e1'], ['cool', 'mdi:snowflake', '#42a5f5'],
+  ['heat', 'mdi:fire', '#ff8a3d'], ['auto', 'mdi:thermostat-auto', '#b39ddb'], ['heat_cool', 'mdi:thermostat-auto', '#b39ddb']];
+const AC_LABEL = { off: 'Apagado', heat: 'Calor', cool: 'Frío', auto: 'Auto', heat_cool: 'Auto', dry: 'Seco', fan_only: 'Ventilador' };
+const AC_FAN = { auto: 'Automático', low: 'Bajo', medium: 'Medio', middle: 'Medio', high: 'Alto', quiet: 'Silencioso', turbo: 'Turbo', top: 'Máximo', on: 'Encendido', off: 'Apagado' };
+const AC_SWING = { off: 'Fijo', both: 'Ambos', vertical: 'Vertical', horizontal: 'Horizontal', on: 'Oscilando' };
+const AC_ICONS = [[/echo/i, 'mdi:account-voice'], [/screen|display|pantalla/i, 'mdi:monitor'], [/silent|silenc/i, 'mdi:volume-off'], [/sleep|sue/i, 'mdi:bed'],
+  [/rapid|turbo|boost/i, 'mdi:fast-forward'], [/health|salud/i, 'mdi:heart-pulse'], [/heating|10deg/i, 'mdi:fire'], [/eco/i, 'mdi:leaf'], [/mute/i, 'mdi:volume-mute'],
+  [/clean|limpi/i, 'mdi:broom'], [/light|luz/i, 'mdi:lightbulb']];
+const acPoint = (deg) => [100 + 80 * Math.cos((deg * Math.PI) / 180), 100 + 80 * Math.sin((deg * Math.PI) / 180)];
+const acArc = (from, to) => {
+  const [x0, y0] = acPoint(from), [x1, y1] = acPoint(to);
+  return `M${x0.toFixed(1)} ${y0.toFixed(1)}A80 80 0 ${to - from > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+};
+
+class S66Aircon extends S66Card {
+  static defaults = { show_fan: true, show_swing: true, auto: true };
+  static schema = [ent('entity', 'Aire acondicionado', 'climate'), text('name', 'Nombre'), text('accent', 'Color de acento (ej. #42a5f5)'), text('background', 'Fondo (color o degradado CSS)'),
+    bool('show_fan', 'Mostrar velocidad del ventilador'), bool('show_swing', 'Mostrar oscilación'), bool('auto', 'Mostrar automáticamente los interruptores del equipo'),
+    ent('exclude', 'Interruptores que no quiero ver', 'switch', true)];
+  static lists = [{ key: 'entities', title: 'Interruptores fijos y su orden', label: (i, h) => i.name || h.states[i.entity]?.attributes.friendly_name || i.entity || 'Interruptor nuevo',
+    schema: [ent('entity', 'Interruptor', ['switch', 'input_boolean']), text('name', 'Nombre'), iconSel()], blank: {} }];
+  getCardSize() { return 6; }
+  getGridOptions() { return { columns: 12, rows: 'auto', min_columns: 6 }; }
+
+  setConfig(config) {
+    super.setConfig(config);
+    if (!this._wired) {
+      this._wired = true;
+      this.shadowRoot.addEventListener('change', (e) => this._change(e));
+    }
+  }
+
+  disconnectedCallback() { super.disconnectedCallback(); clearTimeout(this._tt); clearTimeout(this._tc); }
+
+  // Interruptores del propio equipo (mismo dispositivo) y los fijados a mano, en su orden
+  _switches() {
+    const c = this._config, h = this._hass;
+    const chosen = (c.entities || []).filter((i) => i?.entity && this._st(i.entity));
+    if (c.auto === false) return chosen;
+    const device = h.entities?.[c.entity]?.device_id;
+    const seen = new Set([...chosen.map((i) => i.entity), ...(c.exclude || [])]);
+    const found = device ? Object.keys(h.entities).filter((id) => id.startsWith('switch.') && h.entities[id].device_id === device && !seen.has(id) && !this._hidden(id) && this._st(id)) : [];
+    return [...chosen, ...found.map((entity) => ({ entity }))];
+  }
+
+  _swName(item) {
+    const own = this._name(this._config.entity).toLowerCase();
+    let n = item.name || this._name(item.entity);
+    if (!item.name && n.toLowerCase().startsWith(own) && n.length > own.length) n = n.slice(own.length).trim();
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  }
+
+  _select(sel, icon, value, options, labels) {
+    const list = (options || []).map((o) => `<option value="${ESC(o)}" ${o === value ? 'selected' : ''}>${ESC(labels[o] || o)}</option>`).join('');
+    return `<label class="ac-sel">${ICON(icon)}<select data-sel="${sel}">${list}</select></label>`;
+  }
+
+  render() {
+    const c = this._config, s = c.entity && this._st(c.entity);
+    if (!s) return '<section class="card"><p class="empty">Elige un aire acondicionado en el editor de la tarjeta.</p></section>';
+    const a = s.attributes, mode = s.state, gone = BAD.includes(mode), off = mode === 'off';
+    const color = gone || off ? '#5b6573' : (AC_MODES.find((m) => m[0] === mode)?.[2] || '#42a5f5');
+    const min = +a.min_temp || 16, max = +a.max_temp || 30, step = +a.target_temp_step || 1;
+    const t = this._target ?? (a.temperature != null && !isNaN(+a.temperature) ? +a.temperature : null);
+    const p = t == null ? 0 : Math.min(1, Math.max(0, (t - min) / (max - min)));
+    const end = 135 + 270 * p, [tx, ty] = acPoint(end);
+    const digits = step % 1 ? 1 : 0;
+    const label = gone ? 'No disponible' : AC_LABEL[mode] || mode;
+    const disabled = gone || off || t == null ? 'disabled' : '';
+    const modes = AC_MODES.filter(([m]) => (a.hvac_modes || []).includes(m));
+    const switches = this._switches();
+    const fan = c.show_fan !== false && a.fan_modes?.length ? this._select('fan', 'mdi:speedometer', a.fan_mode, a.fan_modes, AC_FAN) : '';
+    const swing = c.show_swing !== false && a.swing_modes?.length ? this._select('swing', 'mdi:arrow-oscillating', a.swing_mode, a.swing_modes, AC_SWING) : '';
+    return `<section class="card ac" style="--tone:${color}">
+      <header class="ac-head"><span></span><h2>${ESC(c.name || this._name(c.entity))}</h2><button class="ac-more" data-act="more" data-id="${ESC(c.entity)}" title="Más información">${ICON('mdi:dots-vertical')}</button></header>
+      <div class="ac-dial">
+        <svg viewBox="0 8 200 172" aria-hidden="true"><path class="ac-track" d="${acArc(135, 405)}"/>${p > 0 ? `<path class="ac-value" d="${acArc(135, end)}"/>` : ''}${t == null || gone ? '' : `<circle class="ac-thumb" cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="9"/>`}</svg>
+        <div class="ac-center"><small class="ac-mode">${ESC(label)}</small><div class="big ${off || gone ? 'dim' : ''}">${t == null ? '—' : NUM(t, digits)}<sup>°C</sup></div>
+          ${a.current_temperature != null ? `<span class="ac-now">${ICON('mdi:thermometer')}${NUM(a.current_temperature)} °C</span>` : ''}</div>
+        <button class="ac-step minus" data-act="temp" data-id="-1" ${disabled} title="Bajar">${ICON('mdi:minus')}</button>
+        <button class="ac-step plus" data-act="temp" data-id="1" ${disabled} title="Subir">${ICON('mdi:plus')}</button>
+      </div>
+      <div class="ac-modes">${modes.map(([m, icon, tone]) => `<button class="${m === mode ? 'on' : ''}" style="--tone:${m === 'off' ? '#5b6573' : tone}" data-act="mode" data-id="${m}" title="${ESC(AC_LABEL[m])}">${ICON(icon)}</button>`).join('')}</div>
+      ${fan || swing ? `<div class="ac-sels">${fan}${swing}</div>` : ''}
+      ${switches.length ? `<div class="ac-sw">${switches.map((i) => {
+        const st = this._st(i.entity), on = st.state === 'on';
+        const icon = i.icon || AC_ICONS.find(([re]) => re.test(i.entity))?.[1] || st.attributes.icon || (on ? 'mdi:toggle-switch' : 'mdi:toggle-switch-off');
+        return `<button class="row ${on ? 'on' : ''}" data-act="toggle" data-id="${ESC(i.entity)}">${ICON(icon)}<span><b>${ESC(this._swName(i))}</b><small>${on ? 'Encendido' : st.state === 'off' ? 'Apagado' : 'No disponible'}</small></span></button>`;
+      }).join('')}</div>` : ''}
+    </section>`;
+  }
+
+  action(act, id) {
+    const c = this._config, s = this._st(c.entity);
+    if (!s) return;
+    if (act === 'mode') {
+      this._hass.callService('climate', 'set_hvac_mode', { entity_id: c.entity, hvac_mode: id });
+    } else if (act === 'temp') {
+      const a = s.attributes, step = +a.target_temp_step || 1, min = +a.min_temp || 16, max = +a.max_temp || 30;
+      const now = this._target ?? +a.temperature;
+      if (isNaN(now)) return;
+      this._target = +Math.min(max, Math.max(min, now + (+id) * step)).toFixed(2);
+      this._update();
+      clearTimeout(this._tt); clearTimeout(this._tc);
+      this._tt = setTimeout(() => {
+        this._hass.callService('climate', 'set_temperature', { entity_id: c.entity, temperature: this._target });
+        this._tc = setTimeout(() => { this._target = null; this._update(); }, 4000);
+      }, 600);
+    }
+  }
+
+  _change(e) {
+    const el = e.target.closest?.('select[data-sel]');
+    if (!el || !this._config?.entity) return;
+    const [service, field] = el.dataset.sel === 'fan' ? ['set_fan_mode', 'fan_mode'] : ['set_swing_mode', 'swing_mode'];
+    this._hass.callService('climate', service, { entity_id: this._config.entity, [field]: el.value });
+  }
+}
+
+/* ---------- lista de entidades ---------- */
+const ENT_TOGGLE = ['light', 'switch', 'input_boolean', 'fan', 'automation', 'siren', 'humidifier', 'cover', 'lock'];
+const ENT_PRESS = { scene: ['scene', 'turn_on'], script: ['script', 'turn_on'], button: ['button', 'press'], input_button: ['input_button', 'press'] };
+const ENT_ACTIVE = ['on', 'open', 'opening', 'playing', 'home', 'unlocked', 'heat', 'cool', 'cleaning', 'armed_home', 'armed_away'];
+const ENT_ICON = { light: 'mdi:lightbulb', switch: 'mdi:toggle-switch', input_boolean: 'mdi:toggle-switch', fan: 'mdi:fan', sensor: 'mdi:eye', binary_sensor: 'mdi:checkbox-blank-circle-outline',
+  scene: 'mdi:palette', script: 'mdi:script-text', button: 'mdi:gesture-tap-button', automation: 'mdi:robot', climate: 'mdi:thermostat', cover: 'mdi:window-shutter', lock: 'mdi:lock',
+  media_player: 'mdi:play-circle', person: 'mdi:account', weather: 'mdi:weather-partly-cloudy' };
+
+class S66Entities extends S66Card {
+  static defaults = { columns: 1, entities: [] };
+  static schema = [...LOOK, num('columns', 'Columnas', 1, 4), bool('compact', 'Filas compactas')];
+  static lists = [{ key: 'entities', title: 'Entidades y su orden', label: (i, h) => i.name || h.states[i.entity]?.attributes.friendly_name || i.entity || 'Entidad nueva',
+    schema: [ent('entity', 'Entidad'), text('name', 'Nombre'), iconSel(), text('color', 'Color cuando está activa (ej. #ffc42e)'),
+      text('subtitle', 'Texto bajo el nombre (sustituye al estado)'), text('attribute', 'Mostrar un atributo en vez del estado (ej. battery)'),
+      text('text_on', 'Texto cuando está encendida'), text('text_off', 'Texto cuando está apagada'), text('unit', 'Unidad (sustituye a la original)'),
+      sel('tap', 'Al pulsar', [['auto', 'Automático'], ['toggle', 'Alternar'], ['more', 'Más información'], ['none', 'Nada']]), bool('hide_state', 'Ocultar el estado')],
+    blank: {} }];
+
+  // Texto del estado: primero lo que haya personalizado el usuario
+  _value(i, st) {
+    const num = (v) => (isNaN(+v) || v === '' || typeof v === 'boolean' ? String(v) : NUM(v, String(v).includes('.') && !Number.isInteger(+v) ? 1 : 0));
+    const unit = i.unit ? ` ${i.unit}` : '';
+    if (i.attribute) { const v = st.attributes[i.attribute]; return v == null ? '—' : `${num(v)}${unit}`; }
+    if (st.state === 'on' && i.text_on) return i.text_on;
+    if (st.state === 'off' && i.text_off) return i.text_off;
+    if (BAD.includes(st.state)) return 'No disponible';
+    if (i.unit) return `${num(st.state)}${unit}`;
+    try { if (this._hass.formatEntityState) return this._hass.formatEntityState(st); } catch (e) { /* formato antiguo */ }
+    if (st.state === 'on' || st.state === 'off') return st.state === 'on' ? 'Encendido' : 'Apagado';
+    return `${st.state}${st.attributes.unit_of_measurement ? ` ${st.attributes.unit_of_measurement}` : ''}`;
+  }
+
+  render() {
+    const c = this._config;
+    const items = (c.entities || []).filter((i) => i?.entity);
+    if (!items.length) return `<section class="card">${this._head('Entidades', 'mdi:format-list-bulleted')}<p class="empty">Añade entidades en el editor de la tarjeta.</p></section>`;
+    const rows = items.map((i, n) => {
+      const st = this._st(i.entity), d = i.entity.split('.')[0];
+      const name = i.name || (st ? this._name(i.entity) : i.entity);
+      if (!st) return `<div class="row ent gone"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span><b>${ESC(name)}</b><small>No existe</small></span></div>`;
+      const act = ENT_ACTIVE.includes(st.state), icon = i.icon || st.attributes.icon || ENT_ICON[d] || 'mdi:eye';
+      const value = i.hide_state ? '' : this._value(i, st);
+      const side = !i.subtitle && !ENT_TOGGLE.includes(d) && !ENT_PRESS[d] && value;
+      const tap = i.tap || 'auto', clickable = tap !== 'none';
+      return `<button class="row ent ${act ? 'act' : ''} ${BAD.includes(st.state) ? 'gone' : ''}" ${clickable ? `data-act="tap" data-id="${n}"` : 'tabindex="-1"'}
+        style="${i.color ? `--on:${ESC(i.color)};` : ''}${clickable ? '' : 'cursor:default'}">${ICON(icon)}<span><b>${ESC(name)}</b>${i.subtitle ? `<small>${ESC(i.subtitle)}</small>` : !side && value ? `<small>${ESC(value)}</small>` : ''}</span>${side ? `<em>${ESC(value)}</em>` : ''}</button>`;
+    }).join('');
+    const head = c.title || c.icon ? this._head(c.title || 'Entidades', 'mdi:format-list-bulleted') : '';
+    return `<section class="card ents ${c.compact ? 'compact' : ''}">${head}<div class="ent-grid" style="grid-template-columns:repeat(${Math.max(1, +c.columns || 1)},minmax(0,1fr))">${rows}</div></section>`;
+  }
+
+  action(act, n) {
+    const i = (this._config.entities || []).filter((e) => e?.entity)[+n];
+    if (act !== 'tap' || !i || !this._st(i.entity)) return;
+    const d = i.entity.split('.')[0], tap = i.tap || 'auto';
+    if (tap === 'none') return;
+    if (tap === 'toggle' || (tap === 'auto' && ENT_TOGGLE.includes(d))) this._hass.callService('homeassistant', 'toggle', { entity_id: i.entity });
+    else if (tap === 'auto' && ENT_PRESS[d]) this._hass.callService(ENT_PRESS[d][0], ENT_PRESS[d][1], { entity_id: i.entity });
+    else this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId: i.entity } }));
+  }
+}
+
 /* ---------- tiempo ---------- */
 class S66Weather extends S66Card {
   static defaults = { hours: 5, days: 5 };
@@ -811,6 +993,31 @@ h2{font-size:16px;font-weight:500}
 .groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;align-items:start}
 @container (max-width:360px){.sensors .big:first-child{font-size:40px}.sensors .big:first-child sup{font-size:18px}}
 @container (max-width:600px){.hero{padding:20px}h1{font-size:24px}.clock b{font-size:24px}.hello>ha-icon{display:none}}
+.ac-head{display:grid;grid-template-columns:36px 1fr 36px;align-items:center}.ac-head h2{text-align:center}
+.ac-more{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;background:transparent;border:0;border-radius:50%}
+.ac-head .ac-more ha-icon{color:var(--muted)}
+.ac-dial{position:relative;width:100%;max-width:280px;margin:0 auto;aspect-ratio:200/172}
+.ac-dial svg{width:100%;height:100%;display:block;pointer-events:none}
+.ac-track,.ac-value{fill:none;stroke-width:16;stroke-linecap:round}.ac-track{stroke:#262e39}.ac-value{stroke:var(--tone)}
+.ac-thumb{fill:#fff;stroke:var(--tone);stroke-width:4}
+.ac-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding-top:4%;pointer-events:none}
+.ac-mode{color:var(--tone);font-size:14px;font-weight:500}.ac-center .big{font-size:48px}.ac-center .big.dim{color:var(--muted)}
+.ac-now{display:flex;align-items:center;gap:4px;color:#c3cbd6;font-size:14px}.ac-now ha-icon{--mdc-icon-size:16px;color:var(--muted)}
+.ac-step{position:absolute;bottom:0;width:42px;height:42px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.ac-step.minus{left:30%}.ac-step.plus{right:30%}.ac-step:disabled{opacity:.35;cursor:default;filter:none}
+.ac-modes{display:flex;gap:4px;padding:4px;border-radius:14px;background:#10151c;border:1px solid var(--line)}
+.ac-modes button{flex:1;display:flex;justify-content:center;padding:10px 0;border:0;background:transparent;border-radius:10px;color:var(--muted)}
+.ac-modes button.on{background:var(--tone);color:#fff}
+.ac-sels{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.ac-sel{display:flex;align-items:center;gap:10px;padding:0 12px;background:#1b222b;border:1px solid var(--line);border-radius:12px;color:var(--muted)}
+.ac-sel select{flex:1;min-width:0;padding:11px 0;font:inherit;color:#eef2f7;background:transparent;border:0;outline:0;cursor:pointer;color-scheme:dark}.ac-sel option{background:#1b222b}
+.ac-sw{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.ac-sw .row b,.ac-sw .row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ent-grid{display:grid;gap:8px}
+.ent{width:100%;min-width:0}.ent>ha-icon:first-child{--mdc-icon-size:22px;padding:9px;border-radius:50%;background:rgba(255,255,255,.07);color:var(--muted)}
+.ent.act>ha-icon:first-child{color:var(--on,#ffc42e);background:color-mix(in srgb,var(--on,#ffc42e) 16%,transparent)}
+.ent b,.ent small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ent em{color:#eef2f7;font-weight:500}
+.ent.gone{opacity:.55}div.ent{background:#1b222b;border:1px solid var(--line);border-radius:12px}
+.ents.compact .ent{padding:6px 10px}.ents.compact .ent>ha-icon:first-child{padding:5px;--mdc-icon-size:18px}
 `;
 
 if (!customElements.get('seis6seis-editor')) customElements.define('seis6seis-editor', S66Editor);
@@ -821,6 +1028,8 @@ window.customCards = window.customCards || [];
   ['indoor', S66Indoor, 'Clima en casa', 'Temperatura, humedad y calidad del aire'],
   ['lights', S66Lights, 'Luces', 'Luces elegidas y en tu orden'],
   ['climate', S66Climate, 'Climatización', 'Aires, calefacción y ventiladores'],
+  ['aircon', S66Aircon, 'Aire acondicionado', 'Dial, modos, ventilador y extras de un aire'],
+  ['entities', S66Entities, 'Entidades', 'Lista de entidades con iconos, nombres y textos a tu gusto'],
   ['weather', S66Weather, 'El tiempo', 'Tiempo actual y previsión'],
   ['rooms', S66Rooms, 'Habitaciones', 'Fichas de habitaciones con foto'],
   ['water', S66Water, 'Consumo de agua', 'Litros por día'],
