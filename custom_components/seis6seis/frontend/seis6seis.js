@@ -528,7 +528,7 @@ class S66Scenes extends S66Card {
 /* ---------- incidencias ---------- */
 class S66Status extends S66Card {
   static schema = [ent('persons', 'Personas (para saber si no hay nadie)', 'person', true), ent('doors', 'Puertas a vigilar', 'binary_sensor', true),
-    ent('alarm', 'Alarma', 'alarm_control_panel'), ent('watch', 'Equipos que deben estar conectados', 'binary_sensor', true), bool('only_alerts', 'Ocultar si no hay avisos'), bool('hide_notifications', 'No mostrar las notificaciones')];
+    ent('alarm', 'Alarma', 'alarm_control_panel'), ent('watch', 'Equipos que deben estar conectados', 'binary_sensor', true), ent('alerts', 'Avisos (se muestran cuando están activos)', 'binary_sensor', true), bool('only_alerts', 'Ocultar si no hay avisos'), bool('hide_notifications', 'No mostrar las notificaciones')];
   getGridOptions() { return { columns: 'full', rows: 'auto' }; }
   // Las notificaciones de la campanita de Home Assistant (persistent_notification)
   load() {
@@ -557,6 +557,12 @@ class S66Status extends S66Card {
     if (c.persons?.length && !c.persons.some((p) => this._st(p)?.state === 'home')) {
       [...(c.doors || []), ...this._byClass('window')].forEach((id) => this._st(id)?.state === 'on' && out.push(`Abierto sin nadie en casa: ${this._name(id)}`));
     }
+    (c.alerts || []).forEach((id) => {
+      const st = this._st(id);
+      if (st?.state !== 'on') return;
+      const at = st.attributes;
+      out.push(at.headline || at.event || this._name(id));
+    });
     (c.watch || []).forEach((id) => this._st(id)?.state !== 'on' && out.push(`Sin conexión: ${this._name(id)}`));
     if (this._st(c.alarm)?.state === 'triggered') out.push('¡Alarma disparada!');
     const notes = this._notifications();
